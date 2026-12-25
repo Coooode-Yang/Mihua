@@ -6,11 +6,11 @@ import sqlite3
 import re
 import uuid
 
-from PySide6.QtCore import QBuffer, QDate, QIODevice, QSize, QTimer, Qt, Signal
+from PySide6.QtCore import QBuffer, QDate, QIODevice, QSize, QTimer, Qt, Signal, QUrl
 from PySide6.QtGui import QColor, QIcon, QImage, QImageReader, QPixmap, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDateEdit, QDialog, QFileDialog,
     QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QListView, QPushButton, QSplitter, QTextEdit, QVBoxLayout, QWidget)
+    QListView, QPushButton, QSplitter, QScrollArea, QTextEdit, QVBoxLayout, QWidget)
 
 from .journal_store import KINDS, image_limit
 from .personal_ui import STYLE, label
@@ -21,6 +21,53 @@ def fit_window(window, width=1000, height=780):
     screen=window.screen() or QApplication.primaryScreen();bounds=screen.availableGeometry()
     window.resize(min(width,bounds.width()-32),min(height,bounds.height()-40))
     window.move(bounds.center()-window.rect().center())
+
+
+class JournalBrowser(ReaderBrowser):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setToolTip('双击图片查看原图')
+
+    def loadResource(self, resource_type, url):
+        image = self.original_image(resource_type, url)
+        if image is None:
+            return None
+        # QTextDocument measures in logical pixels. Keep enough samples for
+        # the screen, including fractional Windows scale factors.
+        width = max(1, self.viewport().width() - 50)
+        logical_width = min(width, image.width())
+        pixels = round(logical_width * self.devicePixelRatioF())
+        if image.width() > pixels:
+            image = image.scaledToWidth(pixels, Qt.TransformationMode.SmoothTransformation)
+        image.setDevicePixelRatio(image.width() / logical_width)
+        return image
+
+    def mouseDoubleClickEvent(self, event):
+        pos = event.position()
+        pos.setX(pos.x() + self.horizontalScrollBar().value())
+        pos.setY(pos.y() + self.verticalScrollBar().value())
+        name = self.document().documentLayout().imageAt(pos)
+        if name and event.button() == Qt.MouseButton.LeftButton:
+            image = self.original_image(QTextDocument.ResourceType.ImageResource, QUrl(name))
+            if image is not None:
+                self.show_original(image)
+                return
+        super().mouseDoubleClickEvent(event)
+
+    def show_original(self, image):
+        dialog = QDialog(self)
+        dialog.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        dialog.setWindowTitle(f'科研日志 · 原图 {image.width()} × {image.height()}')
+        area = QScrollArea()
+        area.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        label = QLabel()
+        image.setDevicePixelRatio(self.devicePixelRatioF())
+        label.setPixmap(QPixmap.fromImage(image))
+        label.adjustSize()
+        area.setWidget(label)
+        QVBoxLayout(dialog).addWidget(area)
+        fit_window(dialog, label.width()+56, label.height()+56)
+        dialog.show()
 
 
 def show_markdown(browser,text):
@@ -253,7 +300,7 @@ class SnapshotDialog(QDialog):
         self.setWindowTitle('米花 · 整理时的原始记录');self.setStyleSheet(STYLE);fit_window(self,800,700)
         layout=QVBoxLayout(self);layout.addWidget(label('原始记录快照','title'))
         layout.addWidget(label('保留 AI 整理时的文字，之后编辑或移走原记录也不会改变此快照。','muted'))
-        browser=ReaderBrowser();browser.root=controller.store.root
+        browser=JournalBrowser();browser.root=controller.store.root
         # Snapshot source actions must not resolve against a subsequently edited entry.
         record=dict(snapshot,sources=[{k:v for k,v in s.items() if k in {'title','url'}} for s in snapshot.get('sources',[])])
         show_markdown(browser,controller.store.markdown(record['day'],entries=[record],preview=True))
@@ -282,7 +329,7 @@ class JournalDialog(QDialog):
         split=QSplitter();self.list=QListWidget();self.list.setWordWrap(True);self.list.setMinimumWidth(190)
         self.list.setResizeMode(QListView.ResizeMode.Adjust)
         self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.browser=ReaderBrowser();self.browser.root=controller.store.root
+        self.browser=JournalBrowser();self.browser.root=controller.store.root
         split.addWidget(self.list);split.addWidget(self.browser);split.setSizes([280,650]);layout.addWidget(split,1)
         row=QHBoxLayout();self.tidy=QPushButton('整理这条记录');self.day_review=QPushButton('生成当天回顾');self.week_review=QPushButton('回顾本周')
         self.cancel_ai=QPushButton('取消整理')

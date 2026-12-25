@@ -19,7 +19,7 @@ class ReaderBrowser(QTextBrowser):
         self.setOpenLinks(False);self.setOpenExternalLinks(False)
         self.setStyleSheet('QTextBrowser { background:#fcfaf5; border:1px solid #e6dfd2; border-radius:12px; padding:16px; }')
 
-    def loadResource(self,resource_type,url):
+    def original_image(self,resource_type,url):
         if resource_type!=QTextDocument.ResourceType.ImageResource or self.root is None:
             return None
         if url.scheme() not in {'','file'}: return None
@@ -28,7 +28,11 @@ class ReaderBrowser(QTextBrowser):
         if not path.is_relative_to((self.root/'assets').resolve()) or not path.is_file(): return None
         if path.suffix.lower() not in {'.png','.jpg','.jpeg','.webp'}: return None
         image=QImage(str(path))
-        if image.isNull(): return None
+        return None if image.isNull() else image
+
+    def loadResource(self,resource_type,url):
+        image=self.original_image(resource_type,url)
+        if image is None: return None
         # Keep the whole crop visible without horizontal scrolling.
         width=max(250,self.viewport().width()-50)
         if image.width()>width:

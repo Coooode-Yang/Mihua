@@ -129,3 +129,35 @@ def test_disk_error_leaves_no_pending_image(editor, monkeypatch):
     monkeypatch.setattr(Path, 'open', fail_staging)
     editor.body.insertFromMimeData(image_mime())
     assert not editor.pending and '磁盘空间' in editor.status.text()
+
+@pytest.mark.parametrize("ratio", [1.0, 1.5, 2.0])
+def test_journal_hidpi_preview_and_original(tmp_path, monkeypatch, ratio):
+    from PySide6.QtCore import QPoint, QUrl
+    from PySide6.QtGui import QTextDocument
+    from westie_agent.journal_ui import JournalBrowser, show_markdown
+
+    app = QApplication.instance() or QApplication([])
+    browser = JournalBrowser()
+    browser.root = tmp_path
+    (tmp_path / "assets").mkdir()
+    image = QImage(2000, 1000, QImage.Format.Format_RGB32)
+    image.fill(Qt.GlobalColor.white)
+    assert image.save(str(tmp_path / "assets/test.png"))
+    monkeypatch.setattr(browser, "devicePixelRatioF", lambda: ratio)
+    browser.resize(600, 480)
+    browser.show()
+    app.processEvents()
+    show_markdown(browser, "![test](assets/test.png)")
+    app.processEvents()
+    preview = browser.loadResource(QTextDocument.ResourceType.ImageResource, QUrl("assets/test.png"))
+    width = browser.viewport().width() - 50
+    assert preview.width() == round(width * ratio)
+    assert preview.deviceIndependentSize().width() == pytest.approx(width)
+    assert browser.horizontalScrollBar().maximum() == 0
+    from PySide6.QtWidgets import QScrollArea
+    QTest.mouseDClick(browser.viewport(), Qt.MouseButton.LeftButton, pos=QPoint(40, 40))
+    area = browser.findChild(QScrollArea)
+    assert area is not None
+    assert area.widget().pixmap().size() == image.size()
+    assert area.widget().pixmap().devicePixelRatio() == ratio
+    browser.close()
